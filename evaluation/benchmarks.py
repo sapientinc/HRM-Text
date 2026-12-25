@@ -1,7 +1,9 @@
 from typing import Any, Optional, Callable
+import math
 import re
 from collections import defaultdict, Counter
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 
 from datasets import load_dataset, get_dataset_config_names
 from math_verify import parse, verify
@@ -42,8 +44,9 @@ class GSM8k(BaseBenchmark):
         # Remove commas, $ and (e.g., 1,200 -> 1200) and whitespace
         text = text.replace(",", "").replace("$", "").strip()
         try:
-            return int(float(text))
-        except (ValueError, OverflowError):
+            # Keep the accepted float syntax, but compare the exact decimal value.
+            return Decimal(text) if math.isfinite(float(text)) else None
+        except (ValueError, InvalidOperation):
             return None
 
     def compute_metrics(self, generations: list[str]) -> dict:
