@@ -68,24 +68,34 @@ class HierarchicalReasoningModel(nn.Module):
         
         self.zL_init = nn.Buffer(trunc_normal_init_(torch.empty(config.hidden_size, dtype=torch.bfloat16), std=1.0), persistent=True)  # NOTE: hardcoded dtype.
         
-        # Create cache function
-        self.create_cache = lambda **kwargs: dict(H=[self.H_level.create_cache(**kwargs) for _i in range(self.H_cycles)],
-                                                  L=[self.L_level.create_cache(**kwargs) for _i in range(self.H_cycles * self.L_cycles)])
+    def create_cache(self, *, h_cycles: Optional[int] = None, **kwargs):
+        """Allocate one set of KV states per reasoning step for this generation."""
+        if h_cycles is None:
+            h_cycles = self.H_cycles
+        if type(h_cycles) is not int or h_cycles < 1:
+            raise ValueError("h_cycles must be a positive integer")
+        return dict(
+            H=[self.H_level.create_cache(**kwargs) for _ in range(h_cycles)],
+            L=[self.L_level.create_cache(**kwargs) for _ in range(h_cycles * self.L_cycles)],
+        )
 
     def forward(self, carry: None, x: torch.Tensor, cache: Optional[dict[str, list[list[Cache]]]] = None, bp_steps: int = 2, **seq_info) -> Tuple[None, torch.Tensor]:
         z_H, z_L = x, self.zL_init
 
+        # A cache fixes the depth for both prefill and all subsequent decode steps.
+        h_cycles = self.H_cycles if cache is None else len(cache["H"])
+
         # Calculate H and L bp_steps
         # Priortize H, and at least 1 is allocated to L.
-        H_bp_steps = min(self.H_cycles, bp_steps - 1)
+        H_bp_steps = min(h_cycles, bp_steps - 1)
         L_bp_steps = bp_steps - H_bp_steps
 
-        for i in range(self.H_cycles):
+        for i in range(h_cycles):
             for k in range(i * self.L_cycles, (i + 1) * self.L_cycles):
-                with torch.set_grad_enabled(torch.is_grad_enabled() and (k >= self.H_cycles * self.L_cycles - L_bp_steps)):
+                with torch.set_grad_enabled(torch.is_grad_enabled() and (k >= h_cycles * self.L_cycles - L_bp_steps)):
                     z_L = self.L_level(z_L, z_H, **seq_info, cache=cache["L"][k] if cache is not None else None)
             
-            with torch.set_grad_enabled(torch.is_grad_enabled() and (i >= self.H_cycles - H_bp_steps)):
+            with torch.set_grad_enabled(torch.is_grad_enabled() and (i >= h_cycles - H_bp_steps)):
                 z_H = self.H_level(z_H, z_L, **seq_info, cache=cache["H"][i] if cache is not None else None)
 
         return None, z_H

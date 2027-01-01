@@ -113,7 +113,7 @@ def _batched_decode(model: nn.Module, carry: Carry, inputs: Tensor, cache: Any, 
 
 
 @torch.inference_mode()
-def inference_generate(ckpt: InferenceCheckpoint, iterator: Iterator[tuple[int, tuple[str, str]]], max_tokens: int, max_generation: int, batch_size: int, temp: float = 0.0) -> Generator[tuple[int, str], None]:
+def inference_generate(ckpt: InferenceCheckpoint, iterator: Iterator[tuple[int, tuple[str, str]]], max_tokens: int, max_generation: int, batch_size: int, temp: float = 0.0, h_cycles: Optional[int] = None) -> Generator[tuple[int, str], None, None]:
     def fetch_next():
         for pid, p_tuple in iterator:
             tok = ckpt.tokenize_prompt(*p_tuple)
@@ -128,7 +128,14 @@ def inference_generate(ckpt: InferenceCheckpoint, iterator: Iterator[tuple[int, 
     stop_token: int = ckpt.tokenizer.convert_tokens_to_ids(ckpt.tokenizer_info["eoa"])  # pyright: ignore[reportAssignmentType]
 
     # Create GPU tensors: KV-cache
-    gpu_cache = ckpt.model.create_cache(max_batch_size=batch_size, max_seq_len=max_tokens, dtype=torch.bfloat16, device="cuda")  # FIXME: hardcoded dtype # pyright: ignore[reportCallIssue]
+    cache_kwargs = {}
+    if h_cycles is not None:
+        from models.baselines.hrm_nocarry_bp_warmup import HierarchicalReasoningModel
+
+        if not isinstance(getattr(ckpt.model, "model", None), HierarchicalReasoningModel):
+            raise ValueError("h_cycles requires an HRM checkpoint")
+        cache_kwargs["h_cycles"] = h_cycles
+    gpu_cache = ckpt.model.create_cache(**cache_kwargs, max_batch_size=batch_size, max_seq_len=max_tokens, dtype=torch.bfloat16, device="cuda")  # FIXME: hardcoded dtype # pyright: ignore[reportCallIssue]
     gpu_cache_lengths = torch.zeros(batch_size, dtype=torch.int32, device="cuda")
     gpu_last_tokens = torch.zeros((batch_size, ), dtype=torch.long, device="cuda")
 

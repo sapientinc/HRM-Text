@@ -146,6 +146,12 @@ To run a specified set of benchmarks, append `run_only=[MATH,DROP,ARC,MMLU]` to 
 
 Evaluation typically needs one 80 GB GPU. If evaluation runs out of memory, lower the batch size by adding `generation_config.batch_size=16`
 
+To compare reasoning budgets on the same HRM checkpoint, pass `generation_config.h_cycles=1`
+to `SimpleEngine` or set `h_cycles` in a benchmark's `generation_config`. This positive integer
+sets the number of high-level cycles per token for both prefill and decoding. Each cycle
+still runs the checkpoint's `L_cycles` low-level steps. KV cache allocation scales with
+the selected depth. Omitting the option uses the trained depth. Changing it can affect accuracy.
+
 The evaluation scripts use Hugging Face `datasets`, so benchmark data is downloaded on demand.
 
 ### 5. Export to Transformers Format
